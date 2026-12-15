@@ -1,5 +1,6 @@
 //! CLI subcommand implementations.
 
+pub mod audit;
 pub mod batch;
 pub mod diff;
 pub mod disasm;

@@ -121,6 +121,45 @@ enum Commands {
         #[arg(long)]
         output: Option<String>,
     },
+    /// Audit Windows system state from exported data.
+    Audit {
+        #[command(subcommand)]
+        audit_cmd: AuditCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum AuditCommands {
+    /// Service path audit — unquoted paths, writable dirs, DLL search order.
+    Services {
+        /// JSON file from Get-CimInstance Win32_Service (or "-" for stdin).
+        file: String,
+    },
+    /// Registry ACL scan — permissions on HKLM service/driver keys.
+    Registry {
+        /// JSON file from Get-Acl on service registry keys (or "-" for stdin).
+        file: String,
+    },
+    /// Scheduled task audit — task permissions, command paths, DLL locations.
+    Tasks {
+        /// JSON file from Get-ScheduledTask export (or "-" for stdin).
+        file: String,
+    },
+    /// COM object enumeration — auto-elevate CLSIDs, activation permissions.
+    Com {
+        /// JSON file from CLSID registry enumeration (or "-" for stdin).
+        file: String,
+    },
+    /// Token/privilege enumeration — what privileges the current user has.
+    Tokens {
+        /// JSON file from whoami /priv output (or "-" for stdin).
+        file: String,
+    },
+    /// Named pipe enumeration — open pipes, owners, impersonation settings.
+    Pipes {
+        /// JSON file from pipe enumeration (or "-" for stdin).
+        file: String,
+    },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -209,5 +248,13 @@ fn main() -> Result<()> {
             format,
             output,
         } => commands::report::run(&file, format, output),
+        Commands::Audit { audit_cmd } => match audit_cmd {
+            AuditCommands::Services { file } => commands::audit::services::run(&file, &opts),
+            AuditCommands::Registry { file } => commands::audit::registry::run(&file, &opts),
+            AuditCommands::Tasks { file } => commands::audit::tasks::run(&file, &opts),
+            AuditCommands::Com { file } => commands::audit::com::run(&file, &opts),
+            AuditCommands::Tokens { file } => commands::audit::tokens::run(&file, &opts),
+            AuditCommands::Pipes { file } => commands::audit::pipes::run(&file, &opts),
+        },
     }
 }

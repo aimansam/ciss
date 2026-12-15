@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use ciss_core::disasm::linear_disasm;
-use ciss_core::function::{recover_functions, text_section};
+use ciss_core::function::{recover_functions, section_for_addr, text_section};
 use ciss_core::Binary;
 
 pub fn run(file: &str, addr: Option<String>, count: usize, functions: bool) -> Result<()> {
@@ -23,15 +23,19 @@ pub fn run(file: &str, addr: Option<String>, count: usize, functions: bool) -> R
         }
     };
 
-    // Resolve target to file offset within the code section.
-    let Some((vaddr, file_off, file_len)) = text_section(&bin) else {
-        anyhow::bail!("no code section found to disassemble");
-    };
-    if target < vaddr {
-        anyhow::bail!("address 0x{target:x} is outside the code section (starts 0x{vaddr:x})");
+    // Resolve target to file offset — try the containing section first, fall back to .text.
+    let (vaddr, file_off, file_len) = section_for_addr(&bin, target)
+        .or_else(|| text_section(&bin))
+        .ok_or_else(|| anyhow::anyhow!("no section found for address 0x{target:x}"))?;
+    if target < vaddr || target >= vaddr + file_len as u64 {
+        anyhow::bail!(
+            "address 0x{target:x} is outside the resolved section (0x{vaddr:x}..0x{:x})",
+            vaddr + file_len as u64
+        );
     }
     let offset = file_off + (target - vaddr) as usize;
-    let code = &bin.mmap[offset..(file_off + file_len).min(bin.mmap.len())];
+    let end = (file_off + file_len).min(bin.mmap.len());
+    let code = &bin.mmap[offset..end];
 
     let insns = linear_disasm(code, target, &bin.arch, count)?;
 

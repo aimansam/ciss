@@ -47,6 +47,64 @@ pub fn text_section(bin: &Binary) -> Option<(u64, usize, usize)> {
     }
 }
 
+/// Find the section containing a given virtual address.
+/// Returns `(section_base_vaddr, file_offset, file_len)`.
+pub fn section_for_addr(bin: &Binary, addr: u64) -> Option<(u64, usize, usize)> {
+    let bytes = &bin.mmap;
+    match bin.format {
+        BinaryFormat::Pe => {
+            use goblin::pe::PE;
+            let pe = PE::parse(bytes).ok()?;
+            for sec in &pe.sections {
+                let base = pe.image_base as u64 + sec.virtual_address as u64;
+                let vsize = sec.virtual_size as u64;
+                if addr >= base && addr < base + vsize {
+                    return Some((
+                        base,
+                        sec.pointer_to_raw_data as usize,
+                        sec.size_of_raw_data as usize,
+                    ));
+                }
+            }
+            None
+        }
+        BinaryFormat::Elf => {
+            use goblin::elf::Elf;
+            let elf = Elf::parse(bytes).ok()?;
+            for ph in &elf.program_headers {
+                if ph.p_type == goblin::elf::program_header::PT_LOAD
+                    && addr >= ph.p_vaddr
+                    && addr < ph.p_vaddr + ph.p_memsz
+                {
+                    return Some((
+                        ph.p_vaddr,
+                        ph.p_offset as usize,
+                        ph.p_filesz as usize,
+                    ));
+                }
+            }
+            None
+        }
+        BinaryFormat::MachO => {
+            use goblin::mach::Mach;
+            let mach = Mach::parse(bytes).ok()?;
+            if let Mach::Binary(m) = mach {
+                for seg in m.segments.iter() {
+                    if addr >= seg.vmaddr && addr < seg.vmaddr + seg.vmsize {
+                        return Some((
+                            seg.vmaddr,
+                            seg.fileoff as usize,
+                            seg.filesize as usize,
+                        ));
+                    }
+                }
+            }
+            None
+        }
+        BinaryFormat::Raw => None,
+    }
+}
+
 /// Recover a list of functions by combining symbol-table entries with
 /// recursive-descent disassembly.
 pub fn recover_functions(bin: &Binary) -> Vec<Function> {

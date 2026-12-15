@@ -93,7 +93,7 @@ fn parse_pe(bytes: &[u8]) -> Result<(String, Option<u64>, usize, Vec<String>, Ve
     }
     .to_string();
 
-    let entry_point = Some(pe.entry as u64);
+    let entry_point = Some(pe.image_base as u64 + pe.entry as u64);
     let section_count = pe.sections.len();
 
     let imports = pe

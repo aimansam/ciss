@@ -13,10 +13,13 @@ pub trait Pass: Send + Sync {
 pub mod cfg;
 pub mod checksec;
 pub mod crypto;
+pub mod dll_hijack;
 pub mod driver;
+pub mod elevation;
 pub mod format_string;
 pub mod hardcoded;
 pub mod imports;
+pub mod manifest;
 pub mod services;
 pub mod strings;
 pub mod xref;
@@ -34,5 +37,8 @@ pub fn all_passes() -> Vec<Box<dyn Pass>> {
         Box::new(services::ServicesPass),
         Box::new(format_string::FormatStringPass),
         Box::new(xref::XrefPass),
+        Box::new(manifest::ManifestPass),
+        Box::new(dll_hijack::DllHijackPass),
+        Box::new(elevation::ElevationPass),
     ]
 }

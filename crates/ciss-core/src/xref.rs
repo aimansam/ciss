@@ -13,7 +13,7 @@ pub struct ImportCallSite {
     pub instruction: String,
 }
 
-/// Find call sites to imported functions by scanning the .text section for
+/// Find call sites to imported functions by scanning all executable sections for
 /// call instruction byte patterns and matching targets against known import addresses.
 pub fn find_import_calls(bin: &Binary) -> Vec<ImportCallSite> {
     let import_addrs = resolve_import_addresses(bin);
@@ -21,20 +21,73 @@ pub fn find_import_calls(bin: &Binary) -> Vec<ImportCallSite> {
         return vec![];
     }
 
-    let Some((base_vaddr, file_off, file_len)) = text_section(bin) else {
-        return vec![];
-    };
-
-    let code = match bin.mmap.get(file_off..file_off + file_len) {
-        Some(c) => c,
-        None => return vec![],
-    };
-
     let is_64 = bin.arch == "x86_64" || bin.arch == "aarch64";
+    let sections = executable_sections(bin);
 
+    if sections.is_empty() {
+        let Some((base_vaddr, file_off, file_len)) = text_section(bin) else {
+            return vec![];
+        };
+        let code = match bin.mmap.get(file_off..file_off + file_len) {
+            Some(c) => c,
+            None => return vec![],
+        };
+        return match bin.format {
+            BinaryFormat::Elf => scan_elf_calls(code, base_vaddr, &import_addrs),
+            BinaryFormat::Pe => scan_pe_calls(code, base_vaddr, &import_addrs, is_64),
+            _ => vec![],
+        };
+    }
+
+    let mut results = Vec::new();
+    for (base_vaddr, file_off, file_len) in sections {
+        let code = match bin.mmap.get(file_off..file_off + file_len) {
+            Some(c) => c,
+            None => continue,
+        };
+        let mut hits = match bin.format {
+            BinaryFormat::Elf => scan_elf_calls(code, base_vaddr, &import_addrs),
+            BinaryFormat::Pe => scan_pe_calls(code, base_vaddr, &import_addrs, is_64),
+            _ => vec![],
+        };
+        results.append(&mut hits);
+    }
+    results
+}
+
+/// Return all executable sections as `(base_vaddr, file_offset, file_len)`.
+fn executable_sections(bin: &Binary) -> Vec<(u64, usize, usize)> {
+    let bytes = &bin.mmap;
     match bin.format {
-        BinaryFormat::Elf => scan_elf_calls(code, base_vaddr, &import_addrs),
-        BinaryFormat::Pe => scan_pe_calls(code, base_vaddr, &import_addrs, is_64),
+        BinaryFormat::Pe => {
+            let Ok(pe) = goblin::pe::PE::parse(bytes) else {
+                return vec![];
+            };
+            pe.sections
+                .iter()
+                .filter(|s| s.characteristics & 0x20000000 != 0) // IMAGE_SCN_MEM_EXECUTE
+                .map(|s| {
+                    (
+                        pe.image_base as u64 + s.virtual_address as u64,
+                        s.pointer_to_raw_data as usize,
+                        s.size_of_raw_data as usize,
+                    )
+                })
+                .collect()
+        }
+        BinaryFormat::Elf => {
+            let Ok(elf) = goblin::elf::Elf::parse(bytes) else {
+                return vec![];
+            };
+            elf.program_headers
+                .iter()
+                .filter(|ph| {
+                    ph.p_type == goblin::elf::program_header::PT_LOAD
+                        && ph.p_flags & goblin::elf::program_header::PF_X != 0
+                })
+                .map(|ph| (ph.p_vaddr, ph.p_offset as usize, ph.p_filesz as usize))
+                .collect()
+        }
         _ => vec![],
     }
 }
@@ -142,14 +195,44 @@ fn resolve_import_addresses(bin: &Binary) -> HashMap<u64, String> {
         }
         BinaryFormat::Pe => {
             if let Ok(pe) = goblin::pe::PE::parse(bytes) {
-                for import in &pe.imports {
-                    let name = if import.name.is_empty() {
-                        format!("{}!ord_{}", import.dll, import.ordinal)
-                    } else {
-                        format!("{}!{}", import.dll, import.name)
-                    };
-                    let addr = pe.image_base as u64 + import.rva as u64;
-                    map.insert(addr, name);
+                // Build IAT address map from import directory entries.
+                // goblin's import.rva points to ILT entries, but ff 15
+                // instructions target IAT entries. Walk the import
+                // directory to get the actual IAT base per DLL.
+                if let Some(ref idata) = pe.import_data {
+                    let ptr_size: u64 = if pe.is_64 { 8 } else { 4 };
+                    for desc in &idata.import_data {
+                        let iat_base =
+                            desc.import_directory_entry.import_address_table_rva as u64;
+                        let ilt = match &desc.import_lookup_table {
+                            Some(t) => t,
+                            None => continue,
+                        };
+                        for (idx, entry) in ilt.iter().enumerate() {
+                            use goblin::pe::import::SyntheticImportLookupTableEntry::*;
+                            let iat_addr =
+                                pe.image_base as u64 + iat_base + idx as u64 * ptr_size;
+                            let name = match entry {
+                                HintNameTableRVA((_hint, hne)) => {
+                                    format!("{}!{}", desc.name, hne.name)
+                                }
+                                OrdinalNumber(ord) => {
+                                    format!("{}!ord_{}", desc.name, ord)
+                                }
+                            };
+                            map.insert(iat_addr, name);
+                        }
+                    }
+                } else {
+                    for import in &pe.imports {
+                        let name = if import.name.is_empty() {
+                            format!("{}!ord_{}", import.dll, import.ordinal)
+                        } else {
+                            format!("{}!{}", import.dll, import.name)
+                        };
+                        let addr = pe.image_base as u64 + import.rva as u64;
+                        map.insert(addr, name);
+                    }
                 }
             }
         }

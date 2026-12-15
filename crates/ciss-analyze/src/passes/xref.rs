@@ -5,6 +5,7 @@ use ciss_core::xref::find_import_calls;
 use ciss_core::{Binary, Finding, Severity};
 
 const DANGEROUS_IMPORTS: &[(&str, Severity)] = &[
+    // C runtime
     ("strcpy", Severity::High),
     ("strcat", Severity::High),
     ("sprintf", Severity::High),
@@ -17,6 +18,21 @@ const DANGEROUS_IMPORTS: &[(&str, Severity)] = &[
     ("WinExec", Severity::Medium),
     ("ShellExecuteA", Severity::Medium),
     ("ShellExecuteW", Severity::Medium),
+    // Windows kernel — memory/process
+    ("MmMapLockedPages", Severity::High),
+    ("MmCopyVirtualMemory", Severity::High),
+    ("KeStackAttachProcess", Severity::High),
+    ("ZwOpenProcess", Severity::Medium),
+    ("ZwAllocateVirtualMemory", Severity::Medium),
+    ("ZwWriteVirtualMemory", Severity::High),
+    // Windows kernel — deprecated/dangerous allocation
+    ("ExAllocatePool", Severity::Medium),
+    ("ExAllocatePoolWithTag", Severity::Low),
+    ("ExAllocatePoolWithQuotaTag", Severity::Medium),
+    // Windows kernel — object/registry
+    ("ZwCreateKey", Severity::Low),
+    ("ZwSetValueKey", Severity::Low),
+    ("ObReferenceObjectByHandle", Severity::Low),
 ];
 
 pub struct XrefPass;
