@@ -1,0 +1,164 @@
+# ciss
+
+Binary vulnerability inspection & reverse engineering tool for MSRC bug bounty research. Single binary, 10 analysis passes, built in Rust.
+
+## Install
+
+```bash
+# From source
+cargo install --path crates/ciss-cli
+
+# Or
+make install
+```
+
+## Usage
+
+```
+ciss [OPTIONS] <COMMAND>
+```
+
+### Info
+
+Show binary metadata and hardening posture (checksec).
+
+```bash
+ciss info target.dll
+ciss --ai info target.dll              # JSON output for agents
+```
+
+### Scan
+
+Run all 10 vulnerability analysis passes on a binary.
+
+```bash
+ciss scan target.dll
+ciss scan target.dll --format json
+ciss scan target.dll --only driver,xref,mitigations
+ciss --ai scan target.dll              # Compact JSON, deduped, info filtered
+ciss -b scan target.dll                # Bounty mode: high+ severity only
+```
+
+### Batch
+
+Recursively scan a directory of binaries.
+
+```bash
+ciss batch C:\Windows\System32
+ciss -b batch C:\Windows\System32      # High+ only
+ciss --ai batch /usr/lib --dedup       # Deduped compact JSON
+```
+
+### Snapshot
+
+Catalog a directory of binaries with SHA-256 hashes for later diffing.
+
+```bash
+ciss snapshot C:\Windows\System32 --tag pre-patch -o pre.json
+```
+
+### Diff
+
+Compare two snapshots. Find what changed after a patch.
+
+```bash
+ciss diff pre.json post.json
+ciss diff pre.json post.json --scan              # Also scan changed binaries
+ciss --ai diff pre.json post.json --scan         # JSON output
+```
+
+### Disassemble
+
+Linear sweep or function recovery via Capstone.
+
+```bash
+ciss disasm target.dll
+ciss disasm target.dll --addr 0x1a3f --count 64  # Specific address
+ciss disasm target.dll --functions                # Recover all functions
+```
+
+### Strings
+
+Extract printable and wide strings.
+
+```bash
+ciss strings target.dll
+ciss strings target.dll --min-len 10
+ciss strings target.dll --wide                    # UTF-16 only
+```
+
+### Report
+
+Generate MSRC submission template or HTML report.
+
+```bash
+ciss report target.dll --format msrc -o submission.md
+ciss report target.dll --format html -o report.html
+```
+
+### Passes
+
+List available analysis passes.
+
+```bash
+ciss passes
+```
+
+## Analysis Passes
+
+| Pass | What it finds |
+|------|--------------|
+| `checksec` | Missing NX, PIE, canary, RELRO, FORTIFY |
+| `mitigations` | Missing CFG, /GS, SafeSEH, Authenticode (PE) |
+| `driver` | Dangerous kernel APIs, IOCTL without validation, device exposure |
+| `services` | Windows services, COM servers, RPC interfaces, named pipes, ALPC |
+| `imports` | Dangerous imports: strcpy, gets, system, WinExec, etc. |
+| `xref` | Call sites to dangerous functions with addresses |
+| `format-string` | Printf-family + input source correlation |
+| `crypto` | Weak crypto: MD5, SHA1, RC4, DES, insecure random |
+| `strings` | Embedded URLs, IPs, shell commands, credentials |
+| `hardcoded` | Hardcoded private keys and certificates |
+
+## Global Flags
+
+| Flag | Description |
+|------|-------------|
+| `--ai` | Agent mode: compact JSON, no banners, deduped, info filtered |
+| `-b, --bounty` | High+ severity only (implies `--ai`) |
+| `--min-severity` | Filter: `info`, `low`, `medium`, `high`, `critical` |
+
+## Agent Integration
+
+ciss is designed as a **tool for AI agents**. The agent runs ciss, reads the structured JSON output, and does the reasoning.
+
+See [AI.md](AI.md) for the full agent integration guide — commands, output format, workflow, decision rules.
+
+Works alongside [huss](https://github.com/aimansam/huss) (web pentest) and [zass](https://github.com/aimansam/zass) (source code analysis).
+
+## Architecture
+
+```
+ciss-core      Binary loading, checksec, disassembly, strings, xref, snapshot/diff
+ciss-analyze   10 vulnerability detection passes (parallel via rayon)
+ciss-cli       CLI entry point, 9 commands
+```
+
+Supported formats: PE (Windows), ELF (Linux), Mach-O (macOS).
+Supported architectures: x86, x86_64, ARM, AArch64, MIPS.
+
+## Patch Tuesday Workflow
+
+```bash
+# Before update
+ciss snapshot C:\Windows\System32 --tag pre-patch -o pre.json
+
+# After Windows Update
+ciss snapshot C:\Windows\System32 --tag post-patch -o post.json
+
+# What changed? Scan the diffs.
+ciss --ai diff pre.json post.json --scan
+```
+
+## License
+
+MIT
