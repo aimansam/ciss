@@ -1,0 +1,58 @@
+//! Pass: cross-reference dangerous import call sites.
+
+use super::Pass;
+use ciss_core::xref::find_import_calls;
+use ciss_core::{Binary, Finding, Severity};
+
+const DANGEROUS_IMPORTS: &[(&str, Severity)] = &[
+    ("strcpy", Severity::High),
+    ("strcat", Severity::High),
+    ("sprintf", Severity::High),
+    ("vsprintf", Severity::High),
+    ("gets", Severity::Critical),
+    ("scanf", Severity::Medium),
+    ("memcpy", Severity::Low),
+    ("system", Severity::Medium),
+    ("popen", Severity::Medium),
+    ("WinExec", Severity::Medium),
+    ("ShellExecuteA", Severity::Medium),
+    ("ShellExecuteW", Severity::Medium),
+];
+
+pub struct XrefPass;
+
+impl Pass for XrefPass {
+    fn name(&self) -> &'static str {
+        "xref"
+    }
+
+    fn run(&self, bin: &Binary) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        let call_sites = find_import_calls(bin);
+
+        for site in &call_sites {
+            let sym = site
+                .import_name
+                .split('!')
+                .last()
+                .unwrap_or(&site.import_name);
+            if let Some((_, severity)) = DANGEROUS_IMPORTS.iter().find(|(name, _)| *name == sym) {
+                findings.push(
+                    Finding::new(
+                        "xref",
+                        *severity,
+                        format!("call to {sym} at 0x{:x}", site.caller_addr),
+                        format!(
+                            "Direct call to dangerous function {}: {}",
+                            site.import_name, site.instruction
+                        ),
+                    )
+                    .with_location(format!("0x{:x}", site.caller_addr))
+                    .with_symbol(site.import_name.clone()),
+                );
+            }
+        }
+
+        findings
+    }
+}
