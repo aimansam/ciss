@@ -1,0 +1,39 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ciss-core",
+    "crates/ciss-analyze",
+    "crates/ciss-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Jack"]
+repository = ""
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+goblin = "0.9"
+capstone = "0.12"
+clap = { version = "4", features = ["derive"] }
+ratatui = "0.28"
+rayon = "1"
+memmap2 = "0.9"
+reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+walkdir = "2"
+sha2 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = 3
