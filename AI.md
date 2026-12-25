@@ -195,42 +195,93 @@ Each finding in `--ai` output:
 
 ## Recommended Agent Workflow
 
-### MSRC Bug Bounty Research
+### Core Principle: RE First, Test Later
 
-#### Step 1: Batch scan target directory
+Never blind-test a target. Every binary goes through static RE with ciss before any live interaction. The agent reads ciss output, interprets it, and decides what is worth testing. ciss has zero AI — the agent is the reasoning layer.
+
+### Phase 1: Enumerate and Pull
+
+Enumerate services/processes on the remote target, identify SYSTEM-level services and their binaries, then pull them locally for analysis.
+
 ```bash
-ciss -b batch C:\Windows\System32
+# Enumerate SYSTEM services on target
+sshpass -p 'pass' ssh user@target "powershell -c \"Get-WmiObject Win32_Service | Where-Object {$_.StartName -like '*System*'} | Select Name,PathName,State\""
+
+# Pull binary locally (small files via SCP)
+sshpass -p 'pass' scp user@target:'C:/path/to/service.exe' .scratch/
+
+# Large files (>200KB) — use base64 chunked transfer to avoid SCP truncation
+sshpass -p 'pass' ssh user@target "powershell -c \"[Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\\path\\to\\large.exe'))\"" | base64 -d > .scratch/large.exe
 ```
-Parse JSON. Focus on `severity.C` and `severity.H`. The `types` summary tells you what classes of bugs exist.
 
-#### Step 2: Identify high-value targets
-From batch results, prioritize:
-- **Kernel drivers** (`.sys`) — highest bounty, `driver` pass findings
-- **Services** — `services` pass findings indicate privilege escalation surface
-- **Missing mitigations** — `mitigations` pass findings are directly reportable
+### Phase 2: Triage with ciss
 
-#### Step 3: Deep scan individual targets
+Run IAT and scan to decide if the binary is worth deep RE.
+
 ```bash
-ciss --ai scan target.sys --only driver,xref,mitigations
+# Quick triage — what does it import?
+ciss --ai iat .scratch/service.exe
+
+# Full scan — all 10 passes
+ciss --ai scan .scratch/service.exe
+
+# Bounty mode — high+ severity only
+ciss -b scan .scratch/service.exe
 ```
 
-#### Step 4: Inspect call sites
-```bash
-ciss disasm target.sys --addr 0x1a3f --count 64
-```
-Use xref addresses to disassemble around dangerous function calls.
+**Triage decision matrix:**
 
-#### Step 5: Check mitigations
-```bash
-ciss --ai info target.sys
-```
-Verify checksec — missing CFG on a network-facing binary is a finding.
+| IAT imports | Action |
+|---|---|
+| CreateProcessW/AsUserW, ShellExecuteW, WinExec | Deep RE — command injection / LPE vector |
+| ImpersonateNamedPipeClient, DuplicateTokenEx | Deep RE — token impersonation chain |
+| CopyFileW, MoveFileW, CreateFileW + junctions | Deep RE — arbitrary write / symlink attack |
+| RpcServerRegisterIf, NdrServerCall | Deep RE — RPC interface with DACL check |
+| LoadLibraryW from user-writable paths | Deep RE — DLL hijack |
+| Only benign APIs (registry reads, logging) | Move to next target |
 
-#### Step 6: Generate MSRC report
+### Phase 3: Deep RE with ciss
+
+For binaries that pass triage, recover functions, trace dangerous call chains, and map the attack surface.
+
 ```bash
-ciss report target.sys --format msrc -o submission.md
+# Recover all functions (symbols + .pdata)
+ciss --ai disasm .scratch/service.exe --functions
+
+# Find call sites to dangerous imports
+ciss --ai xrefs .scratch/service.exe CreateProcessW -n 6
+ciss --ai xrefs .scratch/service.exe ImpersonateNamedPipeClient -n 6
+
+# Trace specific function bodies
+ciss disasm .scratch/service.exe --addr 0x180017DA0 --count 200
+
+# Find RPC/COM interface GUIDs
+ciss --ai xrefs .scratch/service.exe CD9957F4-2BE8-4673-AF53-13E86D03D5D4
+
+# String searches for paths, pipes, registry keys
+ciss --ai xrefs .scratch/service.exe "\\.\pipe\\"
+ciss --ai xrefs .scratch/service.exe "SOFTWARE\\ASUS"
 ```
-Review and fill in the repro steps, then submit.
+
+**Key patterns to trace:**
+
+1. **RPC dispatch tables** — vtable recovery → handler addresses → what each method does
+2. **Named pipe creation** — SecurityDescriptor argument (NULL DACL = Everyone access)
+3. **Token chain** — OpenProcessToken → DuplicateTokenEx → CreateProcessAsUserW
+4. **File operations** — CopyFile/MoveFile with user-controlled source or destination
+5. **Service config** — ChangeServiceConfigW with user-controlled binary path
+
+### Phase 4: Document or Discard
+
+After RE, either document the finding in FINDINGS.md or mark it negative.
+
+**Positive result:** Document the full chain — vulnerability, trigger, impact, affected binary, CWE, remediation.
+
+**Negative result:** Add to Section 15 (Analyzed & Clean) with a one-line reason why it's not exploitable (e.g., "all arguments hardcoded", "paths from DriverStore only", "pipe access denied for standard user").
+
+### Phase 5: Live Validation (Only After RE Confirms a Vector)
+
+Only test vectors that RE has confirmed as plausible. See the PoC Development workflow below for the full protocol.
 
 ### Pre-Auth Network Binary RE Workflow
 
@@ -431,4 +482,15 @@ ciss disasm <changed-binary> --addr <xref-address> --count 64
 - For large System32 scans, the batch JSON can be big — use `-b` to cut it down
 - Run `scan` on individual binaries after batch identifies targets
 - The `checksec` object is included in `scan` output — no need to run `info` separately
+
+## Handling .NET Assemblies
+
+ciss parses PE headers and native code. It does **not** parse .NET IL/metadata. For .NET binaries (single-file hosts, managed DLLs):
+
+- `ciss --ai iat` still works — shows native P/Invoke and hosting imports
+- `ciss strings` works — catches embedded paths, URLs, type names
+- For IL disassembly and method enumeration, use Python `dnfile` or `monodis`
+- For SignalR/WCF/gRPC service discovery, grep strings for hub paths, endpoint URLs, contract names
+
+**Detection:** A .NET binary typically imports `mscoree.dll!_CorExeMain` or `hostfxr.dll`. ciss IAT will show this.
 
