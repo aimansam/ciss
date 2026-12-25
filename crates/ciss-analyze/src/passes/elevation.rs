@@ -160,6 +160,8 @@ const PATTERNS: &[PatternGroup] = &[
                       privileged and operating on user-controlled paths, vulnerable \
                       to symlink/junction attacks for arbitrary file write/delete.",
         imports: &[
+            "MoveFileA",
+            "MoveFileW",
             "MoveFileExA",
             "MoveFileExW",
             "MoveFileWithProgressA",
@@ -173,6 +175,61 @@ const PATTERNS: &[PatternGroup] = &[
             "CreateSymbolicLinkA",
             "CreateSymbolicLinkW",
             "NtSetInformationFile",
+            "NtCreateFile",
+        ],
+    },
+    PatternGroup {
+        name: "file-write-primitive",
+        severity: Severity::Medium,
+        cwe: "CWE-73",
+        title: "File copy/write primitive APIs",
+        description: "Binary performs file copy or direct write operations. If running \
+                      as a privileged service and the destination path is derived from \
+                      client input (RPC parameters, named pipe data), this enables \
+                      arbitrary file write to protected locations like System32.",
+        imports: &[
+            "CopyFileA",
+            "CopyFileW",
+            "CopyFileExA",
+            "CopyFileExW",
+            "CopyFile2",
+            "WriteFile",
+            "WriteFileEx",
+            "NtWriteFile",
+        ],
+    },
+    PatternGroup {
+        name: "directory-enum-privileged",
+        severity: Severity::Medium,
+        cwe: "CWE-59",
+        title: "Directory enumeration + file operations",
+        description: "Binary enumerates directories and performs file operations on \
+                      enumerated entries. If running privileged and the directory is \
+                      user-writable, junction attacks can redirect operations to \
+                      arbitrary paths.",
+        imports: &[
+            "FindFirstFileA",
+            "FindFirstFileW",
+            "FindFirstFileExA",
+            "FindFirstFileExW",
+            "FindNextFileA",
+            "FindNextFileW",
+        ],
+    },
+    PatternGroup {
+        name: "impersonation-revert",
+        severity: Severity::High,
+        cwe: "CWE-269",
+        title: "Impersonation with revert-to-self pattern",
+        description: "Binary imports both impersonation and RevertToSelf/SetThreadToken. \
+                      If RevertToSelf is called before file operations on user-controlled \
+                      paths, the operations run as SYSTEM instead of the impersonated user, \
+                      enabling symlink/junction attacks.",
+        imports: &[
+            "RevertToSelf",
+            "ImpersonateLoggedOnUser",
+            "ImpersonateNamedPipeClient",
+            "SetThreadToken",
         ],
     },
 ];
@@ -281,6 +338,111 @@ impl Pass for ElevationPass {
                     ),
                 )
                 .with_cwe("CWE-428"),
+            );
+        }
+
+        // Combo: RPC server + file write primitives = potential arbitrary file write
+        let rpc_imports: &[&str] = &[
+            "RpcServerRegisterIf",
+            "RpcServerRegisterIf2",
+            "RpcServerRegisterIf3",
+            "RpcServerRegisterIfEx",
+            "NdrServerCall2",
+            "NdrAsyncServerCall",
+        ];
+        let file_write_imports: &[&str] = &[
+            "CopyFileA", "CopyFileW", "CopyFileExA", "CopyFileExW", "CopyFile2",
+            "MoveFileA", "MoveFileW", "MoveFileExA", "MoveFileExW",
+            "MoveFileWithProgressA", "MoveFileWithProgressW",
+            "ReplaceFileA", "ReplaceFileW",
+            "CreateHardLinkA", "CreateHardLinkW",
+            "CreateSymbolicLinkA", "CreateSymbolicLinkW",
+            "WriteFile", "WriteFileEx", "NtWriteFile",
+            "NtSetInformationFile", "NtCreateFile",
+        ];
+        let has_rpc = rpc_imports.iter().any(|&imp| imports_contain(imp));
+        let matched_file_ops: Vec<_> = file_write_imports
+            .iter()
+            .filter(|&&imp| imports_contain(imp))
+            .copied()
+            .collect();
+
+        if has_rpc && !matched_file_ops.is_empty() {
+            findings.push(
+                Finding::new(
+                    "elevation",
+                    Severity::High,
+                    format!("RPC server with file write primitives ({})", matched_file_ops.len()),
+                    format!(
+                        "Binary registers RPC server interfaces AND imports file \
+                         write/copy/move APIs. If any RPC method passes caller-controlled \
+                         paths to these APIs, a standard user can trigger arbitrary file \
+                         writes as the service account (often SYSTEM). \
+                         File APIs: {}",
+                        matched_file_ops.join(", "),
+                    ),
+                )
+                .with_cwe("CWE-73"),
+            );
+        }
+
+        // Combo: impersonation + file ops + directory enumeration = junction/symlink attack surface
+        let has_impersonation = ["ImpersonateLoggedOnUser", "ImpersonateNamedPipeClient",
+            "RpcImpersonateClient", "CoImpersonateClient"]
+            .iter().any(|&imp| imports_contain(imp));
+        let has_revert = imports_contain("RevertToSelf") || imports_contain("SetThreadToken");
+        let has_dir_enum = ["FindFirstFileW", "FindFirstFileA", "FindFirstFileExW"]
+            .iter().any(|&imp| imports_contain(imp));
+        let has_file_write = ["CreateFileW", "CreateFileA", "NtCreateFile", "WriteFile",
+            "CopyFileW", "CopyFileExW", "MoveFileExW", "DeleteFileW"]
+            .iter().any(|&imp| imports_contain(imp));
+
+        if has_impersonation && has_revert && has_dir_enum && has_file_write {
+            findings.push(
+                Finding::new(
+                    "elevation",
+                    Severity::High,
+                    "Impersonation + file ops + dir enum combo (junction attack surface)",
+                    "Binary impersonates clients AND reverts to self AND enumerates directories \
+                     AND performs file operations. Classic pattern for junction/symlink attacks: \
+                     if the service drops impersonation (RevertToSelf) before performing file \
+                     operations on paths in user-writable directories, a standard user can \
+                     plant junctions to redirect SYSTEM file operations to arbitrary paths."
+                        .to_string(),
+                )
+                .with_cwe("CWE-59"),
+            );
+        }
+
+        // DLL loading in privileged service context
+        let dll_load_imports: &[&str] = &[
+            "LoadLibraryA", "LoadLibraryW",
+            "LoadLibraryExA", "LoadLibraryExW",
+        ];
+        let matched_dll_loads: Vec<_> = dll_load_imports
+            .iter()
+            .filter(|&&imp| imports_contain(imp))
+            .copied()
+            .collect();
+
+        if has_rpc && !matched_dll_loads.is_empty() {
+            let has_safe_flag = bin_strings.iter().any(|s| s.contains("LOAD_LIBRARY_SEARCH_SYSTEM32"));
+            let severity = if has_safe_flag { Severity::Low } else { Severity::Medium };
+            findings.push(
+                Finding::new(
+                    "elevation",
+                    severity,
+                    format!("RPC server with DLL loading ({})", matched_dll_loads.len()),
+                    format!(
+                        "Binary registers RPC server interfaces AND loads DLLs. \
+                         If a DLL name is derived from RPC input or loaded via \
+                         standard search order without LOAD_LIBRARY_SEARCH_SYSTEM32, \
+                         this enables DLL planting for code execution as the service \
+                         account. APIs: {}",
+                        matched_dll_loads.join(", "),
+                    ),
+                )
+                .with_cwe("CWE-427"),
             );
         }
 

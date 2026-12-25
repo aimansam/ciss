@@ -1,15 +1,25 @@
 //! `ciss disasm` — disassemble instructions or recover functions.
 
 use anyhow::Result;
+use ciss_core::annotate::Annotator;
 use ciss_core::disasm::linear_disasm;
 use ciss_core::function::{recover_functions, section_for_addr, text_section};
 use ciss_core::Binary;
+use serde_json::json;
 
-pub fn run(file: &str, addr: Option<String>, count: usize, functions: bool) -> Result<()> {
+use crate::AiOpts;
+
+pub fn run(
+    file: &str,
+    addr: Option<String>,
+    count: usize,
+    functions: bool,
+    opts: &AiOpts,
+) -> Result<()> {
     let bin = Binary::load(file)?;
 
     if functions {
-        return disasm_functions(&bin);
+        return disasm_functions(&bin, opts);
     }
 
     // Determine the address to disassemble.
@@ -38,30 +48,94 @@ pub fn run(file: &str, addr: Option<String>, count: usize, functions: bool) -> R
     let code = &bin.mmap[offset..end];
 
     let insns = linear_disasm(code, target, &bin.arch, count)?;
+    let annotator = Annotator::new(&bin);
+
+    if opts.ai {
+        let items: Vec<_> = insns
+            .iter()
+            .map(|i| {
+                let mut obj = json!({
+                    "addr": format!("0x{:x}", i.address),
+                    "bytes": i.bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                    "text": i.text,
+                });
+                if let Some(a) = annotator.annotate(i) {
+                    obj["comment"] = json!(format!("{} {}", a.kind, a.label));
+                    obj["target"] = json!(format!("0x{:x}", a.target));
+                    obj["kind"] = json!(a.kind);
+                }
+                obj
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string(&json!({
+                "file": bin.path,
+                "arch": bin.arch,
+                "address": format!("0x{target:x}"),
+                "instructions": items,
+            }))?
+        );
+        return Ok(());
+    }
 
     println!("{} ({}), {} bytes", bin.path, bin.arch, bin.size);
     println!("disassembling at 0x{target:x}:\n");
     for i in &insns {
         let bytes: Vec<String> = i.bytes.iter().map(|b| format!("{b:02x}")).collect();
-        println!("  {:#010x}: {:<24} {}", i.address, bytes.join(" "), i.text);
+        let comment = annotator
+            .annotate(i)
+            .map(|a| format!("   ; {} {}", a.kind, a.label))
+            .unwrap_or_default();
+        println!("  {:#010x}: {:<24} {}{}", i.address, bytes.join(" "), i.text, comment);
     }
 
     Ok(())
 }
 
-fn disasm_functions(bin: &Binary) -> Result<()> {
+fn disasm_functions(bin: &Binary, opts: &AiOpts) -> Result<()> {
     let funcs = recover_functions(bin);
+    if opts.ai {
+        let items: Vec<_> = funcs
+            .iter()
+            .map(|f| {
+                let insn_count: usize = f.blocks.iter().map(|b| b.instructions.len()).sum();
+                json!({
+                    "name": f.name,
+                    "start": format!("0x{:x}", f.start),
+                    "end": format!("0x{:x}", f.end),
+                    "insns": insn_count,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string(&json!({
+                "file": bin.path,
+                "count": funcs.len(),
+                "functions": items,
+            }))?
+        );
+        return Ok(());
+    }
     println!("{} functions recovered:\n", funcs.len());
 
     for f in &funcs {
-        println!("== {} @ 0x{:x}..0x{:x} ({} blocks) ==", f.name, f.start, f.end, f.blocks.len());
+        println!(
+            "== {} @ 0x{:x}..0x{:x} ({} blocks) ==",
+            f.name,
+            f.start,
+            f.end,
+            f.blocks.len()
+        );
         for block in &f.blocks {
             println!("  block 0x{:x}:", block.start);
             for i in &block.instructions {
                 println!("    {:#010x}: {}", i.address, i.text);
             }
             if !block.successors.is_empty() {
-                let succs: Vec<String> = block.successors.iter().map(|s| format!("0x{s:x}")).collect();
+                let succs: Vec<String> =
+                    block.successors.iter().map(|s| format!("0x{s:x}")).collect();
                 println!("    -> {}", succs.join(", "));
             }
         }

@@ -110,15 +110,44 @@ ciss --ai diff pre.json post.json --scan
 
 ```bash
 ciss disasm target.dll --addr 0x1a3f --count 64
+ciss --ai disasm target.dll --addr 0x1a3f --count 64
+ciss --ai disasm target.dll --functions
 ```
 
-Use this after finding a call site via `xref` to inspect the surrounding code.
+Disasm annotates RIP-relative operands with `import dll!func`, `string "..."`,
+`symbol name`, or `code/data 0x...` automatically. `--functions` recovers
+functions from symbols, the PE x64 exception directory (`.pdata`), and
+recursive descent. `--ai` returns JSON with optional `comment`/`target`/`kind`.
 
 ### 6. Extract Strings
 
 ```bash
 ciss strings target.dll --min-len 8
 ```
+
+### 6b. Cross-references (imports, strings, addresses, GUIDs)
+
+```bash
+ciss --ai xrefs target.dll CreateProcessW -n 6     # call sites to an import
+ciss --ai xrefs target.dll "rundll32.exe" -n 4     # LEA xrefs to UTF-16/ASCII strings
+ciss --ai xrefs target.dll 0x14000f720             # callers, operand refs, vtable/data pointers
+ciss --ai xrefs target.dll BC0EC710-A3ED-4F99-B14F-5FD59FDACEA3  # GUID locations + code refs
+```
+
+`xrefs` auto-detects the query type: GUID, hex address, import name, or string.
+For addresses/GUIDs it returns direct calls, RIP-relative/absolute operand refs
+and aligned data pointers (vtable slots, callback tables).
+
+### 6c. IAT and VTables
+
+```bash
+ciss --ai iat target.dll        # IAT + PE delay-import slots with addresses
+ciss --ai vtables target.dll    # candidate vtables (code-pointer arrays in data)
+ciss --ai reparse target.dll    # CreateFileW/NtCreateFile reparse safety check
+```
+
+Use `iat` to resolve indirect calls, `vtables` to discover COM/C++ interfaces,
+and `reparse` to find privileged file operations that follow junctions.
 
 ### 7. MSRC Report Generation
 
@@ -202,6 +231,150 @@ Verify checksec — missing CFG on a network-facing binary is a finding.
 ciss report target.sys --format msrc -o submission.md
 ```
 Review and fill in the repro steps, then submit.
+
+### Pre-Auth Network Binary RE Workflow
+
+Use this when hunting unauthenticated network → user/SYSTEM bugs. Stay static until a candidate has concrete evidence.
+
+#### Step 1: Confirm target and reachability
+```bash
+ciss --ai info target.sys
+ciss --ai scan target.sys --only driver,xref,mitigations
+ciss strings target.sys --min-len 5   # also locate 10.0.x version strings
+```
+Reject targets without a plausible pre-auth packet path (raw socket, UDP/TCP listener, SMB/NetBIOS, HTTP/TLS).
+
+#### Step 2: Recover the dispatch surface
+```bash
+ciss --ai disasm target.sys --functions > funcs.json
+ciss --ai vtables target.sys
+ciss --ai iat target.sys
+```
+Use `vtables` for handler/command tables (e.g. SMB2 command tables), and `iat` to find compression/crypto/parser imports.
+
+#### Step 3: Cluster code by protocol source
+```bash
+ciss --ai xrefs target.sys "onecore\...\session.c"
+ciss --ai xrefs target.sys "minio\...\hndlrs.c"
+```
+Source-file strings plus line numbers identify parser/handler clusters. Map each xref to the containing recovered function.
+
+#### Step 4: Trace input-size invariants
+```bash
+ciss --ai xrefs target.sys <import-or-function-address> -n 6
+ciss disasm target.sys --addr <handler-address> --count <N>
+```
+For every packet handler verify:
+- minimum packet length before fixed-field reads;
+- `count * element_size + header` overflow and upper bound before loops;
+- `offset + length` overflow and `<= packet_len` before copies/dereferences;
+- alignment before pointer arithmetic;
+- value ranges before bit shifts/table indexing;
+- pointer-base arithmetic: derive `remaining` from the exact pointer after fixed headers, not from a related record start;
+- global constants: map every referenced VA to its PE section; if the RVA lies past `SizeOfRawData` in BSS, the runtime value is zero, not the bytes of the next raw section;
+- authentication/state gates (node type, pending context, transaction ID, flags).
+
+#### Step 5: Report the candidate before testing
+Record exact addresses, packet layout, required state, why the gate is reachable, and impact (OOB read/write, leak, control flow, DoS). Only then propose a minimal dynamic test; do not test unreviewed candidates.
+
+### PoC Development and Live Validation Workflow
+
+Use this after static analysis identifies a candidate or the user asks to turn a primitive into a PoC. Stay read-only until a `-Check` passes.
+
+#### Hard rules
+
+- Do not reboot, restart a service, or restart a process without explicit user approval. Ask first and wait. If a check/stage does not require it, never do it.
+- Default to the standard user account for the exploit path (for example `test`). Use admin only for verification or cleanup when necessary.
+- Keep `-Check` read-only and limited to actual exploit requirements. Do not include unrelated OS/user/status checks or leftover-artifact/listener reporting.
+- Never overwrite or delete an existing target file until you have backed it up and verified the backup. If the target is read-only, do not use `Copy-Item` as proof of overwrite; open it for write or inspect the ACL.
+- Every staged artifact must have a deterministic cleanup path. Cleanup must remove files, directories, markers, listeners, and processes it created, restore backups, and verify the final state.
+- Leave no temporary validation scripts or uploaded payloads on the target.
+
+#### Step 1: Separate the primitive from the chain
+
+Record what the vulnerability actually proves:
+
+- **Write primitive:** a new file/directory can be created. This is not code execution.
+- **Overwrite primitive:** an existing file can be opened for write, backed up, and restored. `COPYABLE`/backup-copy tests are not overwrite.
+- **Load/trigger primitive:** a process actually loads the planted file. Prove this with a marker written from `DllMain`/payload, not only by planting the file.
+- **Privilege context:** prove the executing token with `whoami` or a marker. A DLL loaded by a user-token process is not a SYSTEM shell.
+
+If any link is unproven, mark the directory as a primitive-only finding or close it in `DONE-*`; do not claim LPE.
+
+#### Step 2: Follow the target lifecycle
+
+1. **Static analysis** with `ciss --ai info`, `scan`, `xrefs`, `disasm`, and `iat` to recover the exact call chain, file paths, and trigger.
+2. **Live `-Check`:** validate only required conditions and record evidence. Probe write access with a temporary file/directory that is removed in the same check.
+3. **Non-destructive weapon test:** plant a marker-only payload or harmless shell and verify the token context. Do not trigger a reboot/service restart here.
+4. **Full trigger:** only after the user approves any needed reboot/restart. Prefer a non-restart trigger when one exists.
+5. **Cleanup and verification:** run `-Cleanup`, then re-run `-Check` and confirm the target is in its original state.
+
+#### Step 3: Write the PoC script
+
+Use one script per finding, normally `poc/<name>/system_poc.ps1` (or `poc.ps1` for a marker-only PoC), plus `README.md`.
+
+Required modes:
+
+- `-Check` — read-only requirement validation, exit `0` only if all required conditions pass.
+- `-StageOnly` / `-Weaponize` — stage the payload and optionally trigger execution; do not trigger a reboot/restart without approval.
+- `-Cleanup` — remove everything created and restore backups.
+- `-Port` — optional listener port for a local SYSTEM shell.
+
+Check output convention:
+
+```text
+CHECK=<requirement>|OK|detail
+CHECK=<requirement>|FAIL|detail
+EXPLOITABLE=YES
+CHECK_RESULT=OK
+```
+
+On any failed requirement, print `EXPLOITABLE=NO` and `CHECK_RESULT=FAIL` and exit non-zero. A check must not report `EXPLOITABLE=YES` merely because a directory is writable; every required condition (write, load, token, trigger) must be proven.
+
+Minimal structure:
+
+```powershell
+param([switch]$Check, [switch]$StageOnly, [switch]$Weaponize, [switch]$Cleanup, [int]$Port = 4444)
+
+function Test-Preconditions {
+    $failed = $false
+    # check each required condition; create/remove temporary probes
+    # print CHECK=name|OK|detail or CHECK=name|FAIL|detail
+    if ($failed) { Write-Output 'EXPLOITABLE=NO'; Write-Output 'CHECK_RESULT=FAIL'; exit 1 }
+    Write-Output 'EXPLOITABLE=YES'; Write-Output 'CHECK_RESULT=OK'; exit 0
+}
+
+function Invoke-Stage {
+    # backup existing files if writable; otherwise plant only new files
+    # verify loader/token with a marker before enabling a shell
+    # if execution needs reboot/restart: stop and ask the user first
+}
+
+function Invoke-Cleanup {
+    # stop listener/process, remove staged files/dirs/markers, restore backups
+    # verify backup hashes/absence and print final state
+}
+
+if ($Check) { Test-Preconditions }
+if ($Cleanup) { Invoke-Cleanup; exit 0 }
+Invoke-Stage
+```
+
+Validate PowerShell syntax before asking for a reboot:
+
+```powershell
+$tokens=$null; $errors=$null
+[System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+if ($errors.Count) { $errors | ForEach-Object { $_.Message } }
+```
+
+#### Step 4: Document and close
+
+- Put the exact chain, conditions, trigger, cleanup caveat, and observed output in the PoC `README.md`.
+- Update `FINDINGS.md` with the status and link.
+- When a path is proven with a working PoC, rename its directory to `poc/SUCCESS-<name>/` and mark the README as confirmed.
+- When a path is closed or found not exploitable/primitive-only, rename its directory to `poc/DONE-<name>/` and state **why** in the README/FINDINGS (for example: existing DLLs are `Users:RX`, planted DLL did not load, trigger runs as user).
+- Do not leave misleading `COPYABLE`/`SUCCESS` claims in older write-ups; correct the source section or point to the DONE closure note.
 
 ### Patch Tuesday Workflow
 

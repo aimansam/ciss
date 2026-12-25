@@ -1,5 +1,6 @@
 //! ciss-core: binary loading, format detection, and structural parsing.
 
+pub mod annotate;
 pub mod binary;
 pub mod checksec;
 pub mod disasm;

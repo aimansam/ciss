@@ -121,6 +121,34 @@ enum Commands {
         #[arg(long)]
         output: Option<String>,
     },
+    /// List IAT entries with virtual addresses (PE only).
+    Iat {
+        /// Path to the binary.
+        file: String,
+    },
+    /// Find cross-references to an import or string.
+    Xrefs {
+        /// Path to the binary.
+        file: String,
+        /// Import name or string to search for.
+        query: String,
+        /// Show N instructions of context around each call site.
+        #[arg(short = 'n', long, default_value_t = 0)]
+        context: usize,
+    },
+    /// Check CreateFileW/NtCreateFile calls for reparse-point safety.
+    Reparse {
+        /// Path to the binary.
+        file: String,
+    },
+    /// Find candidate vtables (aligned code-pointer arrays in data sections).
+    Vtables {
+        /// Path to the binary.
+        file: String,
+        /// Minimum number of consecutive code pointers.
+        #[arg(short = 'n', long, default_value_t = 2)]
+        min_entries: usize,
+    },
     /// Audit Windows system state from exported data.
     Audit {
         #[command(subcommand)]
@@ -221,7 +249,7 @@ fn main() -> Result<()> {
             addr,
             count,
             functions,
-        } => commands::disasm::run(&file, addr, count, functions),
+        } => commands::disasm::run(&file, addr, count, functions, &opts),
         Commands::Scan {
             file,
             only,
@@ -248,6 +276,10 @@ fn main() -> Result<()> {
             format,
             output,
         } => commands::report::run(&file, format, output),
+        Commands::Iat { file } => commands::xrefs::run_iat(&file, &opts),
+        Commands::Xrefs { file, query, context } => commands::xrefs::run_xrefs(&file, &query, context, &opts),
+        Commands::Reparse { file } => commands::xrefs::run_reparse(&file, &opts),
+        Commands::Vtables { file, min_entries } => commands::xrefs::run_vtables(&file, min_entries, &opts),
         Commands::Audit { audit_cmd } => match audit_cmd {
             AuditCommands::Services { file } => commands::audit::services::run(&file, &opts),
             AuditCommands::Registry { file } => commands::audit::registry::run(&file, &opts),

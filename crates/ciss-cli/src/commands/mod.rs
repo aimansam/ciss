@@ -10,6 +10,7 @@ pub mod report;
 pub mod scan;
 pub mod snapshot;
 pub mod strings;
+pub mod xrefs;
 
 use crate::MinSeverity;
 use ciss_core::Severity;

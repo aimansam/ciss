@@ -2,6 +2,8 @@
 
 Binary vulnerability inspection & reverse engineering tool for MSRC bug bounty research. Single binary, 10 analysis passes, built in Rust.
 
+**Field tested**: 59 binaries analyzed across Windows Server 2022 DC and Windows 11 — 44 system services, 11 vendor (ASUS/NVIDIA) native binaries, 4 .NET assemblies. 2 confirmed exploitable chains found.
+
 ## Install
 
 ```bash
@@ -69,12 +71,26 @@ ciss --ai diff pre.json post.json --scan         # JSON output
 
 ### Disassemble
 
-Linear sweep or function recovery via Capstone.
+Linear sweep or function recovery via Capstone, with RIP-relative annotation
+(resolved imports, strings, symbols, code/data targets).
 
 ```bash
 ciss disasm target.dll
 ciss disasm target.dll --addr 0x1a3f --count 64  # Specific address
-ciss disasm target.dll --functions                # Recover all functions
+ciss disasm target.dll --functions                # Recover all functions (.pdata + symbols)
+ciss --ai disasm target.dll --addr 0x1a3f          # JSON with annotations
+```
+
+### Cross-References / IAT / Vtables / Reparse
+
+```bash
+ciss xrefs target.dll CreateProcessW -n 6          # import call sites + context
+ciss xrefs target.dll "rundll32.exe"               # string xrefs (UTF-16 + ASCII)
+ciss xrefs target.dll 0x14000f720                  # code refs + data pointers
+ciss xrefs target.dll BC0EC710-A3ED-4F99-B14F-5FD59FDACEA3  # GUID locations + refs
+ciss iat target.dll                                # IAT + delay-import slots
+ciss vtables target.dll -n 2                       # candidate vtables
+ciss reparse target.dll                            # junction/symlink safety
 ```
 
 ### Strings
