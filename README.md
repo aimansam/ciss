@@ -2,7 +2,7 @@
 
 Binary vulnerability inspection & reverse engineering tool for MSRC bug bounty research. Single binary, 10 analysis passes, built in Rust.
 
-**Field tested**: 130+ binaries analyzed across Windows Server 2022 DC and Windows 11 — 53 pulled binaries, 186 scheduled tasks audited, 31 SYSTEM services deep-dived. Vendors: ASUS/NVIDIA/Razer/Ubisoft/VMware/Valve/OpenVPN/Intel/Cloudflare/ProtonVPN/BlueStacks/EAC/McAfee/Epic/Microsoft. 3 confirmed exploitable chains (2 SYSTEM shell, 1 domain admin), 12 high-severity attack surfaces found, 59 sections documented.
+**Field tested**: 145+ binaries analyzed across Windows Server 2022 DC and Windows 11 — 69 pulled binaries (incl. 2 kernel drivers), 186 scheduled tasks audited, 57 SYSTEM services deep-dived, 16 named pipes tested from standard user, 70+ SYSTEM service paths audited for unquoted/writable, full LPE vector sweep (unquoted paths, writable binaries, registry keys, PATH hijacking, ProgramData ACLs, named pipes, AppInit/IFEO/AlwaysInstallElevated, kernel drivers, ServiceDll paths, COM elevation services). Vendors: ASUS/NVIDIA/Razer/Ubisoft/VMware/Valve/OpenVPN/Intel/Cloudflare/ProtonVPN/BlueStacks/EAC/McAfee/Epic/Riot/CPUID/Google/EA/Rockstar/TikTok/Docker/Mozilla/Oracle/Tailscale/Microsoft/OpenAI/Anthropic. 4 confirmed exploitable chains (3 SYSTEM shell, 1 domain admin), 18 attack surfaces documented, 69 sections.
 
 ## Install
 

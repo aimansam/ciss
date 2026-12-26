@@ -335,6 +335,7 @@ Use this after static analysis identifies a candidate or the user asks to turn a
 #### Hard rules
 
 - Do not reboot, restart a service, or restart a process without explicit user approval. Ask first and wait. If a check/stage does not require it, never do it.
+- Before creating or modifying any PoC, update to the latest target version first: enumerate the installed product and service versions on the target, check/refresh to the latest available release where safe, and record the verified version, OS build, and timestamp in the finding/README. Do not create a PoC from stale version data.
 - Default to the standard user account for the exploit path (for example `test`). Use admin only for verification or cleanup when necessary.
 - Keep `-Check` read-only and limited to actual exploit requirements. Do not include unrelated OS/user/status checks or leftover-artifact/listener reporting.
 - Never overwrite or delete an existing target file until you have backed it up and verified the backup. If the target is read-only, do not use `Copy-Item` as proof of overwrite; open it for write or inspect the ACL.
