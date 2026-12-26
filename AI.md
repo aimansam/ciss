@@ -364,12 +364,13 @@ If any link is unproven, mark the directory as a primitive-only finding or close
 
 Use one script per finding, normally `poc/<name>/system_poc.ps1` (or `poc.ps1` for a marker-only PoC), plus `README.md`.
 
-Required modes:
+Required modes (exactly three):
 
 - `-Check` — read-only requirement validation, exit `0` only if all required conditions pass.
-- `-StageOnly` / `-Weaponize` — stage the payload and optionally trigger execution; do not trigger a reboot/restart without approval.
-- `-Cleanup` — remove everything created and restore backups.
-- `-Port` — optional listener port for a local SYSTEM shell.
+- `-Shell` — stage the payload, trigger execution, verify the token context, and obtain the shell/command execution. Do not trigger a reboot/restart without approval.
+- `-Cleanup` — remove everything created (files, directories, markers, listeners, processes) and restore backups.
+
+Do not require separate stage/weaponize modes; `-Shell` must perform the full active path. Optional parameters such as `-Port` are allowed, but they are not modes.
 
 Check output convention:
 
@@ -385,7 +386,7 @@ On any failed requirement, print `EXPLOITABLE=NO` and `CHECK_RESULT=FAIL` and ex
 Minimal structure:
 
 ```powershell
-param([switch]$Check, [switch]$StageOnly, [switch]$Weaponize, [switch]$Cleanup, [int]$Port = 4444)
+param([switch]$Check, [switch]$Shell, [switch]$Cleanup, [int]$Port = 4444)
 
 function Test-Preconditions {
     $failed = $false
@@ -395,9 +396,9 @@ function Test-Preconditions {
     Write-Output 'EXPLOITABLE=YES'; Write-Output 'CHECK_RESULT=OK'; exit 0
 }
 
-function Invoke-Stage {
+function Invoke-Shell {
     # backup existing files if writable; otherwise plant only new files
-    # verify loader/token with a marker before enabling a shell
+    # trigger the exploit path, verify the executing token, then open the shell
     # if execution needs reboot/restart: stop and ask the user first
 }
 
@@ -408,7 +409,7 @@ function Invoke-Cleanup {
 
 if ($Check) { Test-Preconditions }
 if ($Cleanup) { Invoke-Cleanup; exit 0 }
-Invoke-Stage
+Invoke-Shell
 ```
 
 Validate PowerShell syntax before asking for a reboot:
@@ -424,6 +425,7 @@ if ($errors.Count) { $errors | ForEach-Object { $_.Message } }
 - Put the exact chain, conditions, trigger, cleanup caveat, and observed output in the PoC `README.md`.
 - Update `FINDINGS.md` with the status and link.
 - When a path is proven with a working PoC, rename its directory to `poc/SUCCESS-<name>/` and mark the README as confirmed.
+- Once confirmed, create a standalone repository for it: copy the PoC `README.md` and script(s) into `/DATA/Storage/workspace/<name>/`, `git init -b main`, commit them, and push a private GitHub repo with `gh repo create <owner>/<name> --private --source=. --remote=origin --description "<confirmed chain summary>"` (make it public only if the user asks). Keep the repo name as `<name>` unless the user specifies one; keep local drafts such as `blog.md` out of git via `.gitignore`. Do not include `FINDINGS.md` or unrelated workspace material unless requested.
 - When a path is closed or found not exploitable/primitive-only, rename its directory to `poc/DONE-<name>/` and state **why** in the README/FINDINGS (for example: existing DLLs are `Users:RX`, planted DLL did not load, trigger runs as user).
 - Do not leave misleading `COPYABLE`/`SUCCESS` claims in older write-ups; correct the source section or point to the DONE closure note.
 
