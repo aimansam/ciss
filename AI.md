@@ -336,7 +336,7 @@ Use this after static analysis identifies a candidate or the user asks to turn a
 
 - Do not reboot, restart a service, or restart a process without explicit user approval. Ask first and wait. If a check/stage does not require it, never do it.
 - Before creating or modifying any PoC, update to the latest target version first: enumerate the installed product and service versions on the target, check/refresh to the latest available release where safe, and record the verified version, OS build, and timestamp in the finding/README. Do not create a PoC from stale version data.
-- Default to the standard user account for the exploit path (for example `test`). Use admin only for verification or cleanup when necessary.
+- Test only on the standard user account `test`. Do not use admin credentials, admin tokens, or an elevated admin session for `-Check`, `-Shell`, validation, or cleanup; admin is only for setup/installation when explicitly approved by the user.
 - Keep `-Check` read-only and limited to actual exploit requirements. Do not include unrelated OS/user/status checks or leftover-artifact/listener reporting.
 - Never overwrite or delete an existing target file until you have backed it up and verified the backup. If the target is read-only, do not use `Copy-Item` as proof of overwrite; open it for write or inspect the ACL.
 - Every staged artifact must have a deterministic cleanup path. Cleanup must remove files, directories, markers, listeners, and processes it created, restore backups, and verify the final state.
@@ -351,7 +351,7 @@ Record what the vulnerability actually proves:
 - **Load/trigger primitive:** a process actually loads the planted file. Prove this with a marker written from `DllMain`/payload, not only by planting the file.
 - **Privilege context:** prove the executing token with `whoami` or a marker. A DLL loaded by a user-token process is not a SYSTEM shell.
 
-If any link is unproven, mark the directory as a primitive-only finding or close it in `DONE-*`; do not claim LPE.
+If any link is unproven, mark the directory as a primitive-only finding or close it in `DONE-*`; do not claim LPE. A primitive-only result is not a completed PoC: after proving a write/log/config/injection primitive, `-Shell` must continue the chain in the same script run until it obtains actual command execution or a shell in the target privilege context. If an interactive shell is not feasible or not required, execute a deterministic command in the target privilege context in the same run (for example `cmd.exe /c whoami > proof.txt`) and verify its output; do not stop at `SYSTEM_WRITE`, `CONFIG_READ`, file ownership, or `PRIMITIVE_RESULT=CONFIRMED` and call the PoC complete.
 
 #### Step 2: Follow the target lifecycle
 
@@ -368,7 +368,7 @@ Use one script per finding, normally `poc/<name>/system_poc.ps1` (or `poc.ps1` f
 Required modes (exactly three):
 
 - `-Check` — read-only requirement validation, exit `0` only if all required conditions pass.
-- `-Shell` — stage the payload, trigger execution, verify the token context, and obtain the shell/command execution. Do not trigger a reboot/restart without approval.
+- `-Shell` — stage the payload, trigger execution, verify the token context, and continue in the same script run until command execution or a shell is obtained. Where an interactive shell is unnecessary or unavailable, the PoC must still execute a command in the target privilege context and verify its output in the same run. Do not stop at a write/config/log primitive or proof file; a primitive-only result is not `-Shell` success. Do not trigger a reboot/restart without approval.
 - `-Cleanup` — remove everything created (files, directories, markers, listeners, processes) and restore backups.
 
 Do not require separate stage/weaponize modes; `-Shell` must perform the full active path. Optional parameters such as `-Port` are allowed, but they are not modes.
