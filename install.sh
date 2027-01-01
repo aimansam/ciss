@@ -46,7 +46,7 @@ main() {
     trap "rm -rf '$tmpdir'" EXIT
 
     curl -sL "$url" -o "${tmpdir}/ciss.tar.gz"
-    tar xzf "${tmpdir}/ciss.tar.gz" -C "${tmpdir}"
+    tar -xzf "${tmpdir}/ciss.tar.gz" -C "${tmpdir}"
 
     if [ -w "$INSTALL_DIR" ]; then
         mv "${tmpdir}/ciss" "${INSTALL_DIR}/ciss"
