@@ -19,7 +19,7 @@ Download from [GitHub Releases](https://github.com/aimansam/ciss/releases/latest
 **From source:**
 
 ```bash
-cargo install --path crates/ciss-cli
+cargo install --path .
 ```
 
 ## Usage
@@ -160,11 +160,8 @@ See [AI.md](AI.md) for the full agent integration guide — commands, output for
 
 ## Architecture
 
-```
-ciss-core      Binary loading, checksec, disassembly, strings, xref, snapshot/diff
-ciss-analyze   10 vulnerability detection passes (parallel via rayon)
-ciss-cli       CLI entry point, 9 commands
-```
+Single crate: binary loading, checksec, disassembly, strings, xref, snapshot/diff,
+10 vulnerability detection passes (parallel via rayon), CLI entry point with 9 commands.
 
 Supported formats: PE (Windows), ELF (Linux), Mach-O (macOS).
 Supported architectures: x86, x86_64, ARM, AArch64, MIPS.
