@@ -10,8 +10,12 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-authors = ["Jack"]
-repository = ""
+authors = ["Aiman Sam"]
+repository = "https://github.com/aimansam/ciss"
+description = "Binary vulnerability inspection & reverse engineering CLI for security research"
+keywords = ["security", "binary-analysis", "reverse-engineering", "vulnerability", "pentesting"]
+categories = ["command-line-utilities", "development-tools"]
+homepage = "https://github.com/aimansam/ciss"
 
 [workspace.dependencies]
 anyhow = "1"
