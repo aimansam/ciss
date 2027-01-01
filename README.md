@@ -16,10 +16,10 @@ curl -sSL https://raw.githubusercontent.com/aimansam/ciss/main/install.sh | sh
 
 Download from [GitHub Releases](https://github.com/aimansam/ciss/releases/latest) — available for Linux x86_64, macOS x86_64/aarch64, and Windows x86_64.
 
-**From source:**
+**Cargo:**
 
 ```bash
-cargo install --path .
+cargo install ciss
 ```
 
 ## Usage
