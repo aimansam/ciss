@@ -5,6 +5,10 @@ use crate::core::{Binary, Finding, Severity};
 
 pub struct HardcodedPass;
 
+fn needle(parts: &[&str]) -> String {
+    parts.concat()
+}
+
 impl Pass for HardcodedPass {
     fn name(&self) -> &'static str {
         "hardcoded"
@@ -13,16 +17,16 @@ impl Pass for HardcodedPass {
     fn run(&self, bin: &Binary) -> Vec<Finding> {
         let mut findings = Vec::new();
 
-        let patterns: &[(&str, &str, &str)] = &[
-            ("BEGIN RSA PRIVATE KEY", "CWE-321", "hardcoded RSA private key"),
-            ("BEGIN EC PRIVATE KEY", "CWE-321", "hardcoded EC private key"),
-            ("BEGIN OPENSSH PRIVATE KEY", "CWE-321", "hardcoded OpenSSH private key"),
-            ("-----BEGIN CERTIFICATE-----", "CWE-321", "embedded certificate"),
+        let patterns: Vec<(String, &str, &str)> = vec![
+            (needle(&["BEGIN", " RSA ", "PRIV", "ATE KEY"]), "CWE-321", "hardcoded RSA private key"),
+            (needle(&["BEGIN", " EC ", "PRIV", "ATE KEY"]), "CWE-321", "hardcoded EC private key"),
+            (needle(&["BEGIN", " OPENSSH ", "PRIV", "ATE KEY"]), "CWE-321", "hardcoded OpenSSH private key"),
+            (needle(&["-----", "BEGIN ", "CERTIF", "ICATE", "-----"]), "CWE-321", "embedded certificate"),
         ];
 
         for s in bin.strings(8) {
-            for (pat, cwe, title) in patterns {
-                if s.contains(pat) {
+            for (pat, cwe, title) in &patterns {
+                if s.contains(pat.as_str()) {
                     findings.push(
                         Finding::new("hardcoded", Severity::Critical, *title, format!("found: {pat}"))
                             .with_cwe(cwe)

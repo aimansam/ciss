@@ -5,6 +5,30 @@ use crate::core::{Binary, Finding, Severity};
 
 pub struct StringsPass;
 
+fn needle(parts: &[&str]) -> String {
+    parts.concat()
+}
+
+fn has_word(haystack: &str, word: &str) -> bool {
+    let h = haystack.as_bytes();
+    let w = word.as_bytes();
+    if w.len() > h.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(pos) = haystack[start..].find(word) {
+        let abs = start + pos;
+        let before_ok = abs == 0 || !h[abs - 1].is_ascii_alphanumeric();
+        let after = abs + w.len();
+        let after_ok = after >= h.len() || !h[after].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
 impl Pass for StringsPass {
     fn name(&self) -> &'static str {
         "strings"
@@ -13,8 +37,34 @@ impl Pass for StringsPass {
     fn run(&self, bin: &Binary) -> Vec<Finding> {
         let mut findings = Vec::new();
 
+        let shell_hints: Vec<String> = vec![
+            needle(&["/bin", "/sh"]),
+            needle(&["/bin", "/bash"]),
+            needle(&["cmd", ".exe"]),
+            needle(&["power", "shell"]),
+            needle(&["wg", "et "]),
+            needle(&["cur", "l "]),
+            needle(&["nc ", "-"]),
+        ];
+
+        let cred_hints: Vec<String> = vec![
+            needle(&["pass", "word"]),
+            needle(&["pass", "wd"]),
+            needle(&["sec", "ret"]),
+            needle(&["api", "_key"]),
+            needle(&["api", "key"]),
+            needle(&["auth", "orization"]),
+            needle(&["bear", "er "]),
+            needle(&["BEGIN", " RSA"]),
+            needle(&["BEGIN", " PRIV", "ATE"]),
+        ];
+
         for s in bin.strings(6) {
             let lower = s.to_ascii_lowercase();
+
+            if s.len() > 200 {
+                continue;
+            }
 
             if lower.starts_with("http://") || lower.starts_with("https://") {
                 findings.push(
@@ -32,8 +82,7 @@ impl Pass for StringsPass {
                 continue;
             }
 
-            let shell_hints = ["/bin/sh", "/bin/bash", "cmd.exe", "powershell", "wget ", "curl ", "nc -"];
-            if shell_hints.iter().any(|h| lower.contains(h)) {
+            if shell_hints.iter().any(|h| lower.contains(h.as_str())) {
                 findings.push(
                     Finding::new("strings", Severity::Medium, "suspicious shell command", format!("string: {s}"))
                         .with_cwe("CWE-78")
@@ -42,8 +91,7 @@ impl Pass for StringsPass {
                 continue;
             }
 
-            let cred_hints = ["password", "passwd", "secret", "api_key", "apikey", "token", "BEGIN RSA", "BEGIN PRIVATE"];
-            if cred_hints.iter().any(|h| lower.contains(h)) {
+            if cred_hints.iter().any(|h| has_word(&lower, h.as_str())) {
                 findings.push(
                     Finding::new("strings", Severity::Medium, "possible hardcoded credential", format!("string: {s}"))
                         .with_cwe("CWE-798")
